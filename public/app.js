@@ -1,8 +1,10 @@
 // Berhampore Salon — customer menu + booking (anti-slop rebuild).
-// Menu is an editorial price list, not cards. API contract unchanged:
-// GET /api/services, POST /api/bookings (201 + 4 queued notifications:
-// confirmation, reminder_24h, reminder_3h, salon_alert). Nothing is
-// sent from this page.
+// Menu is an editorial price list, not cards. API contract:
+// GET /api/services, POST /api/bookings (201 + 5 queued notifications:
+// confirmation, reminder_24h, reminder_3h, reminder_1h, salon_alert).
+// Nothing is sent from this page. Booking requires sign-in once
+// Supabase Auth is configured (public/auth.js); guests can browse the
+// menu, and Book asks them to sign in first, then resumes the booking.
 
 let gender = "WOMEN";
 let category = "";
@@ -143,7 +145,19 @@ function updateNextStrip() {
   document.getElementById("nextAvailableText").textContent = `Next available — ${fmtWhen(next)}`;
 }
 
+let pendingBookingService = null;
+
+// Booking requires sign-in once Supabase is configured. Guests browse
+// freely; Book opens the sign-in dialog and resumes the booking they
+// started once they are signed in.
 function openBooking(serviceId) {
+  if (typeof SalonAuth !== "undefined" && SalonAuth.config.configured && !SalonAuth.isSignedIn()) {
+    pendingBookingService = serviceId || null;
+    document.getElementById("signInNotice").hidden = false;
+    const dlg = document.getElementById("authDialog");
+    if (dlg) dlg.showModal();
+    return;
+  }
   if (serviceId) document.getElementById("serviceSelect").value = serviceId;
   document.getElementById("confirmPanel").hidden = true;
   document.getElementById("bookingResult").textContent = "";
@@ -232,19 +246,31 @@ document.getElementById("detailsForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const out = document.getElementById("bookingResult");
   out.textContent = "Booking…";
+  const headers = (typeof SalonAuth !== "undefined")
+    ? SalonAuth.authHeaders({ "Content-Type": "application/json" })
+    : { "Content-Type": "application/json" };
+  const turnstileToken = (typeof SalonAuth !== "undefined") ? SalonAuth.turnstileToken("turnstileBooking") : null;
   const res = await fetch("/api/bookings", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       service_id: document.getElementById("serviceSelect").value,
       name: document.getElementById("custName").value,
       phone: document.getElementById("custPhone").value,
       appointment_at: new Date(document.getElementById("appointmentAt").value).toISOString(),
+      turnstile_token: turnstileToken,
     }),
   });
   const data = await res.json();
+  if (res.status === 401) {
+    document.getElementById("signInNotice").hidden = false;
+    const dlg = document.getElementById("authDialog");
+    if (dlg) dlg.showModal();
+    out.textContent = "Please sign in first — then confirm your booking again.";
+    return;
+  }
   if (!res.ok) { out.textContent = `Could not book: ${data.error || "unknown error"}`; return; }
-  const labels = { confirmation: "Confirmation", reminder_24h: "Reminder — 24 hours before", reminder_3h: "Reminder — 3 hours before", salon_alert: "Salon alert" };
+  const labels = { confirmation: "Confirmation", reminder_24h: "Reminder — 24 hours before", reminder_3h: "Reminder — 3 hours before", reminder_1h: "Reminder — 1 hour before", salon_alert: "Salon alert" };
   document.getElementById("confirmText").textContent =
     `Booking ${data.booking.id} confirmed for ${data.service ? data.service.name : ""}. ` +
     `These reminders are queued — they are sent only once the salon connects WhatsApp / SMS.`;
@@ -256,4 +282,62 @@ document.getElementById("detailsForm").addEventListener("submit", async (e) => {
   out.textContent = "";
 });
 
-load();
+// ---- My bookings -------------------------------------------------------
+async function showMyBookings() {
+  document.getElementById("menuView").hidden = true;
+  document.getElementById("bookingView").hidden = true;
+  document.getElementById("myBookingsView").hidden = false;
+  window.scrollTo({ top: 0 });
+  const list = document.getElementById("myBookingsList");
+  list.innerHTML = "<p>Loading…</p>";
+  const res = await fetch("/api/auth?action=bookings", { headers: SalonAuth.authHeaders() });
+  const data = await res.json();
+  if (!res.ok) { list.innerHTML = `<p>${esc(data.error || "Could not load your bookings.")}</p>`; return; }
+  const bookings = data.bookings || [];
+  if (!bookings.length) { list.innerHTML = "<p>No bookings yet — pick a service from the menu to make your first one.</p>"; return; }
+  list.innerHTML = bookings.map((b) => `
+    <article class="reminder-row">
+      <div class="body">
+        <div class="head"><strong>${esc(b.service_name || b.service_id)}</strong>
+          <span class="status ${esc(b.status)}">${esc(b.status)}</span>
+          <time>${new Date(b.appointment_at).toLocaleString("en-IN")}</time></div>
+        <p>Booking ${esc(b.id)}</p>
+        ${b.status === "confirmed" ? `<p><button type="button" class="btn btn-danger" data-cancel="${esc(b.id)}">Cancel this booking</button></p>` : ""}
+      </div>
+    </article>`).join("");
+  list.querySelectorAll("[data-cancel]").forEach((btn) => btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const r = await fetch("/api/auth?action=cancel", {
+      method: "POST", headers: SalonAuth.authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ booking_id: btn.dataset.cancel }),
+    });
+    const d = await r.json();
+    if (!r.ok) { btn.disabled = false; alert(`Could not cancel: ${d.error || "unknown error"}`); return; }
+    showMyBookings();
+  }));
+}
+
+// Called by public/auth.js after sign-in / sign-out: refresh the auth
+// bar, and resume a booking the user started before signing in.
+window.SalonApp = {
+  onAuthChanged() {
+    if (typeof SalonAuth !== "undefined") SalonAuth.renderAuthBar();
+    if (pendingBookingService !== null && typeof SalonAuth !== "undefined" && SalonAuth.isSignedIn()) {
+      const svc = pendingBookingService;
+      pendingBookingService = null;
+      document.getElementById("signInNotice").hidden = true;
+      openBooking(svc);
+    }
+  },
+};
+
+document.getElementById("myBookingsBtn").addEventListener("click", showMyBookings);
+document.getElementById("backFromMyBookingsBtn").addEventListener("click", () => {
+  document.getElementById("myBookingsView").hidden = true;
+  document.getElementById("menuView").hidden = false;
+});
+
+// Auth config loads first (it decides whether booking needs sign-in);
+// the menu loads after it, so the first render already knows.
+if (typeof SalonAuth !== "undefined") SalonAuth.init().then(() => load());
+else load();

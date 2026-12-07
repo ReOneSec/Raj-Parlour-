@@ -20,11 +20,17 @@ its own name, logo and confirmed prices in admin before publishing.
 - See services as an editorial price list — hairline-divided rows with
   dotted leaders and tabular prices, grouped by category, with
   provenance badges. No identical rounded cards.
+- Sign in (once the salon connects Supabase Auth — see “Sign-in” below):
+  email + password, or Google. No email verification — an account works
+  straight away. Guests can browse the whole menu, but Book asks them
+  to sign in first, then resumes the booking they started.
 - Book: pick a service, date/time and details beside a sticky
   visit-summary, then confirm. The confirmation shows a timeline of
-  the queued reminders (confirmation now, 24-hour and 3-hour reminders,
-  salon alert) with their due times and “queued” status. Booking
-  creates a confirmation and reminder queue (see below).
+  the queued reminders (confirmation now, 24-hour, 3-hour and 1-hour
+  reminders, salon alert) with their due times and “queued” status.
+  Booking creates a confirmation and reminder queue (see below).
+- My bookings: the signed-in customer's own bookings with status, and
+  a cancel action for upcoming ones.
 
 ## What the salon can do (admin, `/admin.html`)
 
@@ -127,6 +133,86 @@ Vercel Web Design Guidelines audit fixes applied in this rebuild:
   (chips carry text labels); destructive deletes need the dialog
   confirmation, never an immediate delete.
 
+## Sign-in (Supabase Auth)
+
+Customers sign in with **email + password** or **Google**, through
+Supabase Auth (GoTrue). The site uses plain `fetch` calls to Supabase's
+public Auth REST endpoints — no SDK, no new dependency. The server
+never sees a password; it only verifies the access token the browser
+sends, and records the booking under the user's Supabase id
+(`bookings.user_id`). There is no local users table — Supabase Auth
+owns `auth.users`.
+
+**No email verification, by the owner's choice.** Sign-up signs the
+user straight in. That needs one dashboard setting in Supabase:
+
+1. Supabase dashboard → your project (`ppkuuzcwwvrwluykgdkx`) →
+   **Authentication → Providers → Email → “Confirm email” OFF**.
+   If it is left ON, sign-up succeeds but returns no session, and the
+   site tells the user plainly that confirmation is still on.
+
+**Google sign-in:**
+
+1. Google Cloud Console → create an OAuth 2.0 client (Web application).
+   Authorised redirect URI: `https://ppkuuzcwwvrwluykgdkx.supabase.co/auth/v1/callback`
+   (replace the project ref if the project changes).
+2. Supabase dashboard → **Authentication → Providers → Google → Enable**,
+   paste the Google **Client ID** and **Client Secret**.
+3. Set `GOOGLE_SIGNIN_ENABLED=true` in Vercel (see env list below).
+   Until then the Google button shows “not set up yet” instead of
+   crashing — it is shown only when that flag is on.
+
+**How sign-in behaves when Supabase is not yet configured:** the site
+runs in guest mode — the sign-in bar is hidden and booking works
+without an account (user_id null), exactly as before. Once
+`SUPABASE_URL` + `SUPABASE_ANON_KEY` are set, booking requires a
+signed-in user (the server returns 401 without a valid token) and
+My bookings / cancel need a token too. The anon key is safe to expose
+in the frontend — it is designed for that; the service-role key must
+**never** be put in env vars or code here.
+
+**Exact env vars for sign-in:**
+
+| Variable | Value |
+|---|---|
+| `SUPABASE_URL` | `https://ppkuuzcwwvrwluykgdkx.supabase.co` |
+| `SUPABASE_ANON_KEY` | The project's **anon / public** key (Supabase → Settings → API) |
+| `GOOGLE_SIGNIN_ENABLED` | `true` only after the Google provider above is configured |
+
+## Cloudflare protection
+
+**Honest limit first:** the site lives on `raj-parlour.vercel.app` with
+no custom domain, so a full Cloudflare orange-cloud proxy is **not
+possible yet**. The path to it: buy/point a custom domain at Vercel,
+add the domain to Cloudflare, proxy it through Cloudflare (orange
+cloud), then turn on the WAF and Bot Fight Mode in the Cloudflare
+dashboard. Until the salon has a custom domain, what is built in is:
+
+- **Cloudflare Turnstile** on the booking and sign-in forms. Set
+  `TURNSTILE_SITE_KEY` (public, frontend) and `TURNSTILE_SECRET_KEY`
+  (server, never committed) from the Cloudflare dashboard
+  (Turnstile → Add site). The widget renders only when the site key is
+  set; when the keys are absent the forms work exactly as before.
+- **Security headers on every response** (API via `lib/http.js`,
+  static files via `vercel.json` + the local server): Content-Security-
+  Policy (incl. `frame-ancestors 'none'`), `X-Content-Type-Options:
+  nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`,
+  `Permissions-Policy`. CSP allows `img-src data:` because the photos
+  are embedded base64 data URIs, and `connect-src https:` because the
+  Supabase project URL is only known at runtime.
+- **Per-IP rate limiting** on booking (10 per IP per 10 minutes) and on
+  My-bookings cancel (10 per IP per 10 minutes). Best-effort only: the
+  counters live in process memory, so each Vercel function instance has
+  its own bucket. A shared store (e.g. Upstash/Redis) is the upgrade
+  path if a strict global limit is ever needed.
+
+**Exact env vars for Turnstile:**
+
+| Variable | Value |
+|---|---|
+| `TURNSTILE_SITE_KEY` | From Cloudflare → Turnstile → your site |
+| `TURNSTILE_SECRET_KEY` | From Cloudflare → Turnstile → your site (secret — never commit) |
+
 ## Seed data — read this before publishing
 
 **Only one price is verified from the branch menu:**
@@ -158,20 +244,24 @@ owner-added row is labelled "Owner-added" in the same places.
 ## Project layout
 
 ```
-public/               Customer menu (index.html, app.js) + admin (admin.html, admin.js) + styles.css
-api/                  Vercel serverless functions: services, bookings, notifications
+public/               Customer menu (index.html, app.js, auth.js) + admin (admin.html, admin.js) + styles.css
+api/                  Vercel serverless functions: services, bookings, notifications, auth
 api/admin/services.js Admin CRUD for services (add/edit/hide/delete)
 lib/db.js             Storage: Postgres when DATABASE_URL is set, JSON file in local dev only
 lib/seed.js           Seed data with provenance labels
-lib/booking.js        Booking creation + the 4-row notification queue
+lib/booking.js        Booking creation + the 5-row notification queue (incl. 1-hour reminder)
 lib/notifications.js  Processor for due queue rows
 lib/providers.js      WhatsApp Business / SMS provider hooks (env-driven only)
-lib/http.js           JSON + admin-token helpers shared by API routes
+lib/auth.js           Supabase token verification (server side)
+lib/turnstile.js      Cloudflare Turnstile server verification
+lib/ratelimit.js      Per-IP rate limiting (in-memory, best-effort)
+lib/http.js           JSON + admin-token helpers + security headers, shared by API routes
 server.js             Local dev server reusing the exact same API handlers
 db/schema.sql         Postgres schema: branches, services, staff, slots, customers, bookings, notifications
+db/migrations/002_auth.sql  Migration for existing DBs: bookings.user_id + reminder_1h kind
 db/seed.sql           SQL version of the seed (same provenance rules)
 scripts/verify.js     End-to-end verification (see "Verify locally")
-vercel.json           Vercel function config
+vercel.json           Vercel function config + security headers for static files
 ```
 
 ## API routes
@@ -179,8 +269,12 @@ vercel.json           Vercel function config
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/api/services?gender=&category=&level=&q=&sort=` | Live menu. `sort`: `price_asc`, `price_desc`, `duration_asc`, `duration_desc` |
-| POST | `/api/bookings` | Create booking. Body: `service_id, name, phone, appointment_at` (ISO) |
+| POST | `/api/bookings` | Create booking. Body: `service_id, name, phone, appointment_at` (ISO), optional `turnstile_token`. Requires a signed-in user when Supabase is configured; guest booking when it is not |
 | GET | `/api/bookings` | Admin: list bookings (requires admin token if set) |
+| GET | `/api/auth?action=config` | Public auth config (Supabase URL/anon key, Google enabled, Turnstile site key) |
+| GET | `/api/auth?action=me` | Signed-in user (401 without a valid token) |
+| GET | `/api/auth?action=bookings` | Signed-in user's bookings (401 without a valid token) |
+| POST | `/api/auth?action=cancel` | Cancel one of the signed-in user's bookings. Body: `booking_id` |
 | GET | `/api/admin/services` | Admin: list all services including hidden |
 | POST | `/api/admin/services` | Admin: add a service |
 | PUT | `/api/admin/services?id=…` | Admin: edit a service (price edits update the menu live) |
@@ -207,6 +301,9 @@ production the API returns a clear error instead of silently losing bookings.
    and copy its connection string.
 4. In the Vercel project, run `db/schema.sql` then `db/seed.sql` against
    that database (database dashboard SQL editor, or `psql <url> -f db/schema.sql`).
+   On a database created before 2026-12-07, also run
+   `db/migrations/002_auth.sql` (adds `bookings.user_id` and the
+   `reminder_1h` kind).
 5. In Vercel **Settings → Environment Variables**, set:
    - `DATABASE_URL` — the Postgres connection string (required). For
      Supabase, paste the connection string as copied from the dashboard:
@@ -217,6 +314,10 @@ production the API returns a clear error instead of silently losing bookings.
      non-local hosts, but the pooler string is the recommended one on
      Vercel because serverless functions open many short connections.
    - `ADMIN_TOKEN` — a long random token of your choice (required before going public)
+   - `SUPABASE_URL` + `SUPABASE_ANON_KEY` — required for sign-in (see “Sign-in” above);
+     without them the site runs in guest-booking mode
+   - `GOOGLE_SIGNIN_ENABLED=true` — only after the Google provider is set up in Supabase
+   - `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` — only when Turnstile is set up in Cloudflare
    - Notification variables from the next section (only when you are ready to send)
 6. Deploy. The customer menu is the site root; admin is `/admin.html`.
    In admin, enter the same `ADMIN_TOKEN` when prompted.
@@ -230,13 +331,15 @@ serverless functions.
 
 ## Notifications and reminders — how the queue works
 
-On every booking, four rows are queued in `notifications` (`lib/booking.js`):
+On every booking, five rows are queued in `notifications` (`lib/booking.js`) —
+the customer is reminded multiple times, not just once:
 
 | Kind | Due | Recipient |
 |---|---|---|
 | `confirmation` | Immediately | Customer phone from the booking |
 | `reminder_24h` | 24 hours before the appointment | Customer phone |
 | `reminder_3h` | 3 hours before the appointment | Customer phone |
+| `reminder_1h` | 1 hour before the appointment | Customer phone |
 | `salon_alert` | Immediately | Salon — **only if `SALON_ALERT_PHONE` is set by the owner** |
 
 Processing: call `POST /api/notifications` (with the admin token) on a
@@ -311,8 +414,22 @@ node server.js     # http://localhost:3000  (JSON store in data/db.json)
 
 ## Still owed (not done in this code drop)
 
-- **No deployment has been performed** — the code is ready to deploy, but
-  no Vercel project, database, or domain has been created.
+- **Database not connected yet** — the Vercel project exists
+  (raj-parlour.vercel.app) but `DATABASE_URL` is not set, so the live
+  menu is empty. Apply `db/schema.sql` + `db/seed.sql` (+ migration
+  `002_auth.sql` if the database already exists), set `DATABASE_URL`
+  and redeploy.
+- **Sign-in not live-tested** — Supabase Auth is wired up in code, but
+  no keys have been given to this repo, so sign-up / sign-in / Google
+  have not been tested against the real project. Turn off email
+  confirmations in Supabase (see “Sign-in”) or sign-up will not
+  complete, and set `GOOGLE_SIGNIN_ENABLED=true` only after the Google
+  provider is configured.
+- **Turnstile not live-tested** — same reason: no keys yet. Forms work
+  without it until then.
+- **No custom domain, so no full Cloudflare proxy yet** — WAF + Bot
+  Fight Mode need a custom domain proxied through Cloudflare (see
+  “Cloudflare protection”).
 - **No real WhatsApp/SMS sending** — provider hooks are in place, but no
   provider account, token, or salon alert number has been configured, so
   the demo queues messages only.

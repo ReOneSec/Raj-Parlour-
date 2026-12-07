@@ -11,6 +11,8 @@ const services = require("./api/services");
 const bookings = require("./api/bookings");
 const notifications = require("./api/notifications");
 const adminServices = require("./api/admin/services");
+const auth = require("./api/auth");
+const { securityHeaders } = require("./lib/http");
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
 
@@ -29,6 +31,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/bookings") return bookings(req, res);
     if (url.pathname === "/api/notifications") return notifications(req, res);
     if (url.pathname === "/api/admin/services") return adminServices(req, res);
+    if (url.pathname === "/api/auth") return auth(req, res);
 
     // Static files from public/. Anything outside public/ is not served.
     let filePath = path.join(__dirname, "public", url.pathname === "/" ? "index.html" : url.pathname);
@@ -38,6 +41,7 @@ const server = http.createServer(async (req, res) => {
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       res.statusCode = 404; return res.end("Not found");
     }
+    securityHeaders(res);
     res.setHeader("Content-Type", MIME[path.extname(filePath)] || "application/octet-stream");
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {

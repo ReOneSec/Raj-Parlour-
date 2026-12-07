@@ -75,9 +75,14 @@ CREATE TABLE IF NOT EXISTS bookings (
   staff_id TEXT REFERENCES staff(id),
   appointment_at TIMESTAMPTZ NOT NULL,
   status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'cancelled', 'completed')),
+  -- Supabase Auth user id (auth.users.id, uuid). NULL for legacy guest
+  -- bookings made before sign-in was wired up. There is deliberately
+  -- NO local users table — Supabase Auth owns auth.users.
+  user_id UUID,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS bookings_appointment_idx ON bookings (appointment_at);
+CREATE INDEX IF NOT EXISTS bookings_user_idx ON bookings (user_id);
 
 -- Notification / reminder queue. Rows are queued on booking and sent
 -- only through lib/providers.js, which is driven by environment variables.
@@ -85,7 +90,7 @@ CREATE INDEX IF NOT EXISTS bookings_appointment_idx ON bookings (appointment_at)
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   booking_id TEXT NOT NULL REFERENCES bookings(id),
-  kind TEXT NOT NULL CHECK (kind IN ('confirmation', 'reminder_24h', 'reminder_3h', 'salon_alert')),
+  kind TEXT NOT NULL CHECK (kind IN ('confirmation', 'reminder_24h', 'reminder_3h', 'reminder_1h', 'salon_alert')),
   channel TEXT NOT NULL DEFAULT 'queue' CHECK (channel IN ('queue', 'whatsapp', 'sms')),
   recipient_phone TEXT,            -- NULL for salon_alert until SALON_ALERT_PHONE is set by the owner
   message TEXT NOT NULL,

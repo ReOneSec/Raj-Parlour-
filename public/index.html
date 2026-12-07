@@ -9,6 +9,14 @@
 </head>
 <body>
 <a class="skip-link" href="#menuView">Skip to the service menu</a>
+<div class="authbar" id="authBar" hidden>
+  <span id="authSignedOut"><button type="button" class="btn" id="signInBtn">Sign in</button></span>
+  <span id="authSignedIn" hidden>
+    Signed in as <strong id="authEmail"></strong>
+    <button type="button" class="btn" id="myBookingsBtn">My bookings</button>
+    <button type="button" class="btn btn-ghost" id="signOutBtn">Sign out</button>
+  </span>
+</div>
 <header class="hero">
   <div class="hero-inner">
     <div>
@@ -124,6 +132,8 @@
             <label>Your name <input id="custName" required autocomplete="name"></label>
             <label>Phone <input id="custPhone" type="tel" required autocomplete="tel" placeholder="Your phone number"></label>
             <p class="hero-note" style="color:var(--muted)">By booking, you agree to be contacted about this appointment. Messages are queued — they are sent only once the salon connects WhatsApp / SMS.</p>
+            <div id="turnstileBooking"></div>
+            <p class="hero-note" id="signInNotice" hidden>Please sign in first to book — your booking will be saved under your account.</p>
             <button type="submit" class="btn btn-primary">Confirm booking</button>
           </form>
         </section>
@@ -150,8 +160,48 @@
     </section>
     <div id="bookingResult" role="status"></div>
   </div>
+
+  <!-- My bookings view (signed-in customers only) -->
+  <div id="myBookingsView" hidden>
+    <p><button type="button" class="btn btn-ghost" id="backFromMyBookingsBtn">&larr; Back to menu</button></p>
+    <section class="panel">
+      <h2>My bookings</h2>
+      <p class="hero-note">Your appointments, newest first. Cancel any upcoming booking here — the salon is alerted through the reminder queue.</p>
+      <div id="myBookingsList"><p>Loading…</p></div>
+    </section>
+  </div>
 </main>
+
+<!-- Sign-in dialog: email + password, or Google. No email verification:
+     sign-up signs straight in (Supabase: Auth → Providers → Email →
+     "Confirm email" OFF — see README). -->
+<dialog id="authDialog">
+  <div class="dialog-body">
+    <h2>Sign in to Berhampore Salon</h2>
+    <p class="hero-note">Sign in to book, and to see and cancel your bookings. No email verification — your account works straight away.</p>
+    <fieldset class="segmented">
+      <legend class="visually-hidden">Sign in or create an account</legend>
+      <input type="radio" name="authMode" id="modeSignin" value="signin" checked>
+      <label for="modeSignin">Sign in</label>
+      <input type="radio" name="authMode" id="modeSignup" value="signup">
+      <label for="modeSignup">Create account</label>
+    </fieldset>
+    <form id="authForm">
+      <label>Email <input id="authEmailInput" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+      <label>Password <input id="authPasswordInput" type="password" required autocomplete="current-password" minlength="6"></label>
+      <div id="turnstileAuth"></div>
+      <p id="authError" role="alert"></p>
+      <button type="submit" class="btn btn-primary">Continue</button>
+    </form>
+    <p><button type="button" class="btn" id="googleBtn">Continue with Google</button></p>
+    <p class="hero-note" id="googleNote" hidden>Google sign-in is not set up yet — the salon still has to connect its Google account in Supabase. Email sign-in above works.</p>
+  </div>
+  <div class="dialog-actions">
+    <button type="button" class="btn" id="authCloseBtn">Close</button>
+  </div>
+</dialog>
 <script src="/images.js"></script>
+<script src="/auth.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

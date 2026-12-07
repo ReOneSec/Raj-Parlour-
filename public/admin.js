@@ -98,7 +98,7 @@ async function refresh() {
   }));
 
   // Hairline reminder rows (newest first, as returned by the API).
-  const kindLabel = { confirmation: "Confirmation", reminder_24h: "24-hour reminder", reminder_3h: "3-hour reminder", salon_alert: "Salon alert" };
+  const kindLabel = { confirmation: "Confirmation", reminder_24h: "24-hour reminder", reminder_3h: "3-hour reminder", reminder_1h: "1-hour reminder", salon_alert: "Salon alert" };
   document.getElementById("notificationsList").innerHTML = notifications.map((n) => `
     <article class="reminder-row">
       <div class="avatar" aria-hidden="true">${esc((kindLabel[n.kind] || n.kind).slice(0, 1))}</div>
