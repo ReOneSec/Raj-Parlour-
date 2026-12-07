@@ -208,7 +208,14 @@ production the API returns a clear error instead of silently losing bookings.
 4. In the Vercel project, run `db/schema.sql` then `db/seed.sql` against
    that database (database dashboard SQL editor, or `psql <url> -f db/schema.sql`).
 5. In Vercel **Settings → Environment Variables**, set:
-   - `DATABASE_URL` — the Postgres connection string (required)
+   - `DATABASE_URL` — the Postgres connection string (required). For
+     Supabase, paste the connection string as copied from the dashboard:
+     either the Transaction pooler (`aws-0-…pooler.supabase.com:6543`,
+     `?sslmode=require&pgbouncer=true`) or the direct connection
+     (`db.<project-ref>.supabase.co:5432`, `?sslmode=require`). Keep the
+     `sslmode=require` part — without it the code now defaults to SSL for
+     non-local hosts, but the pooler string is the recommended one on
+     Vercel because serverless functions open many short connections.
    - `ADMIN_TOKEN` — a long random token of your choice (required before going public)
    - Notification variables from the next section (only when you are ready to send)
 6. Deploy. The customer menu is the site root; admin is `/admin.html`.
